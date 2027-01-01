@@ -1,4 +1,4 @@
-name: Build MotoTrack 2.0.0 APK
+name: Build MotoTrack 2.0.0 Release APK
 
 on:
   workflow_dispatch:
@@ -23,11 +23,18 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Compile and build debug APK
-        run: gradle :app:assembleDebug
-      - name: Upload APK
+      - name: Build signed release APK
+        run: gradle :app:assembleRelease
+      - name: Verify APK exists and calculate SHA-256
+        run: |
+          test -s app/build/outputs/apk/release/app-release.apk
+          sha256sum app/build/outputs/apk/release/app-release.apk | tee app-release.sha256
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: MotoTrack-2.0.0-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: MotoTrack-2.0.0-release-apk
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app-release.sha256
           if-no-files-found: error
+          retention-days: 30
