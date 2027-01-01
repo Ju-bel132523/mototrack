@@ -12,10 +12,21 @@ android {
         applicationId = "id.mototrack.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "2.0.0"
     }
 
+    signingConfigs {
+        create("stableDebug") {
+            storeFile = file("mototrack-debug.keystore")
+            storePassword = "android"
+            keyAlias = "mototrackdebug"
+            keyPassword = "android"
+        }
+    }
+    buildTypes {
+        getByName("debug") { signingConfig = signingConfigs.getByName("stableDebug") }
+    }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
