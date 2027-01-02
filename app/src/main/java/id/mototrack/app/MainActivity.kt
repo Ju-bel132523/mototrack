@@ -198,4 +198,33 @@ private fun MotoTrackScreen(
 
 @Composable private fun ReplayDialog(trip:TripRecord,onDismiss:()->Unit){
     var playing by remember{mutableStateOf(false)};var speed by remember{mutableFloatStateOf(1f)};val progress= remember{Animatable(0f)};val scope= rememberCoroutineScope()
-    LaunchedEffect(playing,speed){if(play
+    LaunchedEffect(playing,speed){if(playing){val duration=(max(1L,trip.durationSec)*1000L/speed).toInt().coerceAtLeast(1000);progress.animateTo(1f,tween(durationMillis=duration));playing=false}}
+    AlertDialog(onDismissRequest=onDismiss,title={Text("Journey Replay")},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Text("${String.format(Locale.US,"%.2f km",trip.distanceKm)} · ${formatDuration(trip.durationSec)}",fontSize=12.sp)
+        RouteReplayCanvas(trip.route,progress.value,Modifier.fillMaxWidth().height(230.dp))
+        Slider(value=progress.value,onValueChange={value->playing=false;scope.launch{progress.snapTo(value)}},valueRange=0f..1f)
+        Row(verticalAlignment=Alignment.CenterVertically){Button(onClick={if(progress.value>=1f) {playing=false;scope.launch{progress.snapTo(0f)}};playing=!playing}){Text(if(playing) "PAUSE" else "PLAY")};Spacer(Modifier.width(12.dp));Text("Kecepatan",fontSize=12.sp);Spacer(Modifier.width(8.dp));listOf(1f,2f,4f,8f).forEach{v->TextButton(onClick={speed=v}){Text("${v.toInt()}x",fontWeight=if(speed==v) FontWeight.Bold else FontWeight.Normal)}}}
+        Text("Replay memakai jejak GPS yang tersimpan. Tampilan ini adalah peta rute skematis, bukan peta jalan berubin.",fontSize=10.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }},confirmButton={TextButton(onClick=onDismiss){Text("TUTUP")}})
+}
+
+@Composable private fun RouteReplayCanvas(points:List<RoutePoint>,progress:Float,modifier:Modifier=Modifier){
+    val replayBackground = MaterialTheme.colorScheme.surfaceVariant
+    Canvas(modifier.background(replayBackground,RoundedCornerShape(12.dp)).padding(12.dp)){
+        if(points.size<2)return@Canvas
+        val minLat=points.minOf{it.lat};val maxLat=points.maxOf{it.lat};val minLon=points.minOf{it.lon};val maxLon=points.maxOf{it.lon}
+        val latSpan=(maxLat-minLat).coerceAtLeast(0.00001);val lonSpan=(maxLon-minLon).coerceAtLeast(0.00001)
+        fun pos(p:RoutePoint):Offset{val x=((p.lon-minLon)/lonSpan).toFloat()*size.width;val y=(1-(p.lat-minLat)/latSpan).toFloat()*size.height;return Offset(x,y)}
+        val path=Path();points.forEachIndexed{i,p->val o=pos(p);if(i==0)path.moveTo(o.x,o.y)else path.lineTo(o.x,o.y)}
+        drawPath(path,Color(0xFF94A3B8),style=androidx.compose.ui.graphics.drawscope.Stroke(width=7f,cap=StrokeCap.Round))
+        val count=(progress*(points.size-1)).toInt().coerceIn(0,points.size-1);val active=Path();for(i in 0..count){val o=pos(points[i]);if(i==0)active.moveTo(o.x,o.y)else active.lineTo(o.x,o.y)}
+        drawPath(active,Color(0xFF2563EB),style=androidx.compose.ui.graphics.drawscope.Stroke(width=8f,cap=StrokeCap.Round))
+        val start=pos(points.first());val end=pos(points.last());val current=pos(points[count]);drawCircle(Color(0xFF16A34A),9f,start);drawCircle(Color(0xFFDC2626),9f,end);drawCircle(Color(0xFF2563EB),11f,current);drawCircle(Color.White,4f,current)
+    }
+}
+
+@Composable private fun Metric(label:String,value:String){Column(horizontalAlignment=Alignment.CenterHorizontally){Text(label,fontSize=9.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,letterSpacing=.4.sp);Text(value,fontSize=13.sp,fontWeight=FontWeight.Bold)}}
+@Composable private fun ResultLine(label:String,value:String,color:Color,bold:Boolean=false){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(value,fontSize=13.sp,color=color,fontWeight=if(bold)FontWeight.Bold else FontWeight.Medium)}}
+private fun rupiah(v:Double)="Rp"+String.format(Locale("id","ID"),"%,.0f",v)
+private fun formatDuration(s:Long):String{val h=s/3600;val m=(s%3600)/60;val sec=s%60;return if(h>0)"%dj %02dm".format(h,m) else "%02dm %02ds".format(m,sec)}
+private fun shareCsv(context:android.content.Context,records:List<TripRecord>){val csv=buildString{append("date,type,distance_km,duration_seconds,average_kmh,gps_points\n");records.forEach{append("\"${it.dateLabel}\",${it.kind},${it.distanceKm},${it.durationSec},${it.averageKmh},${it.route.size}\n")}};val i=Intent(Intent.ACTION_SEND).setType("text/csv").putExtra(Intent.EXTRA_TEXT,csv).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);context.startActivity(Intent.createChooser(i,"Bagikan CSV riwayat MotoTrack").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
