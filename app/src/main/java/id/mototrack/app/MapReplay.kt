@@ -1,11 +1,11 @@
 package id.mototrack.app
 
-import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
+import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
-import android.graphics.drawable.BitmapDrawable
+import android.graphics.Path
 import android.location.Location
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,7 +14,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -22,38 +26,76 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.CustomZoomButtonsController
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polyline
-import java.io.File
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory.*
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
 import java.util.Locale
 
-private fun emojiIcon(context: Context, emoji: String, mirror: Boolean = false): BitmapDrawable {
-    val size = (44 * context.resources.displayMetrics.density).toInt()
+private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
+
+private fun arrowIcon(size: Int): Bitmap {
     val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    if (mirror) canvas.scale(-1f, 1f, size / 2f, size / 2f)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size * 0.75f; textAlign = Paint.Align.CENTER }
-    canvas.drawText(emoji, size / 2f, size * 0.76f, paint)
-    return BitmapDrawable(context.resources, bitmap)
+    val canvas = AndroidCanvas(bitmap)
+    val s = size.toFloat()
+    val path = Path().apply {
+        moveTo(s * 0.5f, s * 0.08f); lineTo(s * 0.86f, s * 0.9f)
+        lineTo(s * 0.5f, s * 0.72f); lineTo(s * 0.14f, s * 0.9f); close()
+    }
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.color = android.graphics.Color.rgb(239, 68, 68)
+    canvas.drawPath(path, paint)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = s * 0.07f
+    paint.color = android.graphics.Color.WHITE
+    canvas.drawPath(path, paint)
+    return bitmap
 }
 
-private fun pin(map: MapView, position: GeoPoint, drawable: BitmapDrawable) = Marker(map).apply {
-    this.position = position
-    icon = drawable
-    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-    setInfoWindow(null)
+private class Scene(val map: MapLibreMap, val done: GeoJsonSource, val rider: GeoJsonSource, val symbol: SymbolLayer)
+
+@Composable
+private fun Handlebar(modifier: Modifier) {
+    Canvas(modifier.fillMaxWidth().height(210.dp)) {
+        val w = size.width
+        val h = size.height
+        val dark = Color(0xFF111827)
+        val grip = Color(0xFF030712)
+        // spion
+        drawLine(dark, Offset(w * 0.24f, h * 0.62f), Offset(w * 0.15f, h * 0.22f), 14f, StrokeCap.Round)
+        drawLine(dark, Offset(w * 0.76f, h * 0.62f), Offset(w * 0.85f, h * 0.22f), 14f, StrokeCap.Round)
+        drawOval(dark, Offset(w * 0.02f, h * 0.06f), Size(w * 0.24f, h * 0.24f))
+        drawOval(dark, Offset(w * 0.74f, h * 0.06f), Size(w * 0.24f, h * 0.24f))
+        drawOval(Color(0xFF94A3B8), Offset(w * 0.045f, h * 0.09f), Size(w * 0.19f, h * 0.18f))
+        drawOval(Color(0xFF94A3B8), Offset(w * 0.765f, h * 0.09f), Size(w * 0.19f, h * 0.18f))
+        // stang dan grip
+        drawLine(dark, Offset(w * 0.04f, h * 0.72f), Offset(w * 0.5f, h * 0.62f), 46f, StrokeCap.Round)
+        drawLine(dark, Offset(w * 0.5f, h * 0.62f), Offset(w * 0.96f, h * 0.72f), 46f, StrokeCap.Round)
+        drawLine(grip, Offset(w * 0.04f, h * 0.72f), Offset(w * 0.2f, h * 0.685f), 72f, StrokeCap.Round)
+        drawLine(grip, Offset(w * 0.8f, h * 0.685f), Offset(w * 0.96f, h * 0.72f), 72f, StrokeCap.Round)
+        // batok depan
+        drawRoundRect(Color(0xFFB91C1C), Offset(w * 0.28f, h * 0.55f), Size(w * 0.44f, h * 0.6f), CornerRadius(90f, 90f))
+        drawRoundRect(grip, Offset(w * 0.36f, h * 0.63f), Size(w * 0.28f, h * 0.22f), CornerRadius(30f, 30f))
+    }
 }
 
 @Composable
 fun MapReplayDialog(trip: TripRecord, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val points = remember(trip) { trip.route.map { GeoPoint(it.lat, it.lon) } }
+    val density = context.resources.displayMetrics.density
+    val points = remember(trip) { trip.route.map { LatLng(it.lat, it.lon) } }
     val meters = remember(trip) {
         val result = FloatArray(points.size)
         val step = FloatArray(1)
@@ -63,74 +105,113 @@ fun MapReplayDialog(trip: TripRecord, onDismiss: () -> Unit) {
         }
         result
     }
-    val motorLeft = remember { emojiIcon(context, "\uD83C\uDFCD\uFE0F") }
-    val motorRight = remember { emojiIcon(context, "\uD83C\uDFCD\uFE0F", true) }
     var progress by remember { mutableFloatStateOf(0f) }
     var playing by remember { mutableStateOf(false) }
-    var seconds by remember { mutableIntStateOf(20) }
-    var follow by remember { mutableStateOf(true) }
+    var seconds by remember { mutableIntStateOf(40) }
+    var mode by remember { mutableStateOf("POV") }
+    var scene by remember { mutableStateOf<Scene?>(null) }
+    var bearing by remember { mutableDoubleStateOf(0.0) }
 
-    val map = remember {
-        Configuration.getInstance().userAgentValue = context.packageName
-        Configuration.getInstance().osmdroidBasePath = File(context.cacheDir, "osmdroid")
-        Configuration.getInstance().osmdroidTileCache = File(context.cacheDir, "osmdroid/tiles")
-        MapView(context).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
-            setMultiTouchControls(true)
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-        }
+    val mapView = remember {
+        MapLibre.getInstance(context)
+        MapView(context, MapLibreMapOptions.createFromAttributes(context).textureMode(true))
     }
-    val done = remember { Polyline(map).apply { outlinePaint.color = android.graphics.Color.rgb(37, 99, 235); outlinePaint.strokeWidth = 16f } }
-    val rider = remember { pin(map, points.first(), motorRight) }
 
-    fun showAll() {
-        if (map.width > 0) map.zoomToBoundingBox(BoundingBox.fromGeoPoints(points), true, 120)
+    fun pointAt(distance: Float): Pair<Int, LatLng> {
+        var i = 1
+        while (i < points.size - 1 && meters[i] < distance) i++
+        val a = points[i - 1]
+        val b = points[i]
+        val length = meters[i] - meters[i - 1]
+        val t = if (length > 0f) ((distance - meters[i - 1]) / length).coerceIn(0f, 1f).toDouble() else 0.0
+        return i to LatLng(a.latitude + (b.latitude - a.latitude) * t, a.longitude + (b.longitude - a.longitude) * t)
+    }
+
+    fun headingAt(distance: Float): Double? {
+        val from = pointAt((distance - 15f).coerceAtLeast(0f)).second
+        val to = pointAt((distance + 60f).coerceAtMost(meters.last())).second
+        val result = FloatArray(2)
+        Location.distanceBetween(from.latitude, from.longitude, to.latitude, to.longitude, result)
+        return if (result[0] < 3f) null else result[1].toDouble()
+    }
+
+    fun render(snap: Boolean) {
+        val s = scene ?: return
+        val distance = meters.last() * progress
+        val (i, here) = pointAt(distance)
+        headingAt(distance)?.let { target ->
+            val turn = ((target - bearing + 540.0) % 360.0) - 180.0
+            bearing = (bearing + turn * (if (snap) 1.0 else 0.08) + 360.0) % 360.0
+        }
+        val path = points.subList(0, i) + here
+        s.done.setGeoJson(LineString.fromLngLats(path.map { Point.fromLngLat(it.longitude, it.latitude) }))
+        s.rider.setGeoJson(Point.fromLngLat(here.longitude, here.latitude))
+        s.symbol.setProperties(iconRotate(bearing.toFloat()), visibility(if (mode == "POV") Property.NONE else Property.VISIBLE))
+        if (mode == "PETA") {
+            s.map.setPadding(0, 0, 0, 0)
+            runCatching {
+                val bounds = LatLngBounds.Builder().includes(points).build()
+                s.map.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, (48 * density).toInt()))
+            }
+        } else {
+            val pov = mode == "POV"
+            s.map.setPadding(0, (mapView.height * (if (pov) 0.35f else 0.25f)).toInt(), 0, 0)
+            s.map.moveCamera(CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder().target(here).bearing(bearing)
+                    .zoom(if (pov) 17.5 else 16.0).tilt(if (pov) 60.0 else 45.0).build()
+            ))
+        }
     }
 
     DisposableEffect(Unit) {
-        val full = Polyline(map).apply { setPoints(points); outlinePaint.color = android.graphics.Color.argb(110, 100, 116, 139); outlinePaint.strokeWidth = 10f }
-        map.overlays.add(full)
-        map.overlays.add(done)
-        map.overlays.add(pin(map, points.first(), emojiIcon(context, "\uD83D\uDFE2")))
-        map.overlays.add(pin(map, points.last(), emojiIcon(context, "\uD83C\uDFC1")))
-        map.overlays.add(rider)
-        map.addOnFirstLayoutListener { _, _, _, _, _ -> map.zoomToBoundingBox(BoundingBox.fromGeoPoints(points), false, 120) }
-        map.onResume()
-        onDispose { map.onPause(); map.onDetach() }
+        mapView.onCreate(null)
+        mapView.onStart()
+        mapView.onResume()
+        mapView.getMapAsync { map ->
+            map.uiSettings.isLogoEnabled = false
+            map.uiSettings.isAttributionEnabled = false
+            map.setStyle(Style.Builder().fromUri(STYLE_URL)) { style ->
+                val line = LineString.fromLngLats(points.map { Point.fromLngLat(it.longitude, it.latitude) })
+                val full = GeoJsonSource("full", line)
+                val done = GeoJsonSource("done", line)
+                val rider = GeoJsonSource("rider", Point.fromLngLat(points.first().longitude, points.first().latitude))
+                style.addSource(full)
+                style.addSource(done)
+                style.addSource(rider)
+                style.addImage("arrow", arrowIcon((48 * density).toInt()))
+                style.addLayer(LineLayer("full-line", "full").withProperties(lineColor("#64748B"), lineWidth(6f), lineOpacity(0.5f), lineCap(Property.LINE_CAP_ROUND)))
+                style.addLayer(LineLayer("done-line", "done").withProperties(lineColor("#2563EB"), lineWidth(10f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)))
+                val symbol = SymbolLayer("rider-icon", "rider").withProperties(
+                    iconImage("arrow"), iconAllowOverlap(true), iconIgnorePlacement(true),
+                    iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP)
+                )
+                style.addLayer(symbol)
+                scene = Scene(map, done, rider, symbol)
+                render(true)
+            }
+        }
+        onDispose { scene = null; mapView.onPause(); mapView.onStop(); mapView.onDestroy() }
     }
 
     LaunchedEffect(playing) {
         if (!playing) return@LaunchedEffect
         if (progress >= 1f) progress = 0f
-        if (follow) map.controller.setZoom(16.0)
+        render(true)
         var last = withFrameNanos { it }
         while (progress < 1f) {
             val now = withFrameNanos { it }
             progress = (progress + (now - last) / 1_000_000_000f / seconds).coerceAtMost(1f)
             last = now
+            render(false)
         }
         playing = false
-        showAll()
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color.White)) {
-            AndroidView(factory = { map }, modifier = Modifier.fillMaxSize(), update = { view ->
-                val target = meters.last() * progress
-                var i = 1
-                while (i < points.size - 1 && meters[i] < target) i++
-                val a = points[i - 1]
-                val b = points[i]
-                val length = meters[i] - meters[i - 1]
-                val t = if (length > 0f) ((target - meters[i - 1]) / length).coerceIn(0f, 1f).toDouble() else 0.0
-                val here = GeoPoint(a.latitude + (b.latitude - a.latitude) * t, a.longitude + (b.longitude - a.longitude) * t)
-                done.setPoints(points.subList(0, i) + here)
-                rider.position = here
-                if (b.longitude != a.longitude) rider.icon = if (b.longitude > a.longitude) motorRight else motorLeft
-                if (playing && follow) view.controller.setCenter(here)
-                view.invalidate()
-            })
-
+        Box(Modifier.fillMaxSize().background(Color(0xFFE2E8F0))) {
+            AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
+            if (scene == null) Text("Memuat peta... (butuh internet)", Modifier.align(Alignment.Center), color = Color.Black)
+            if (mode == "POV") Handlebar(Modifier.align(Alignment.BottomCenter))
             if (playing) Box(Modifier.fillMaxSize().clickable { playing = false })
 
             Column(
@@ -144,26 +225,26 @@ fun MapReplayDialog(trip: TripRecord, onDismiss: () -> Unit) {
 
             Column(Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = 110.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (!playing) Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 6.dp) {
-                    Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Durasi", fontSize = 12.sp)
-                            listOf(10, 20, 40, 60).forEach { s ->
-                                TextButton(onClick = { seconds = s }) { Text("${s}d", fontWeight = if (seconds == s) FontWeight.Black else FontWeight.Normal) }
+                    Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Row {
+                            listOf("POV", "3D", "PETA").forEach { m ->
+                                TextButton(onClick = { mode = m; render(true) }) { Text(m, fontWeight = if (mode == m) FontWeight.Black else FontWeight.Normal) }
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Kamera ikut motor", fontSize = 12.sp)
-                            Spacer(Modifier.width(8.dp))
-                            Switch(checked = follow, onCheckedChange = { follow = it; if (!it) showAll() })
+                            Text("Durasi", fontSize = 12.sp)
+                            listOf(20, 40, 60, 120).forEach { s ->
+                                TextButton(onClick = { seconds = s }) { Text("${s}d", fontWeight = if (seconds == s) FontWeight.Black else FontWeight.Normal) }
+                            }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { playing = true }) { Text("PLAY") }
-                            OutlinedButton(onClick = { progress = 0f; showAll() }) { Text("ULANG") }
+                            OutlinedButton(onClick = { progress = 0f; render(true) }) { Text("ULANG") }
                             TextButton(onClick = onDismiss) { Text("TUTUP") }
                         }
                     }
                 }
-                Text("© OpenStreetMap contributors", fontSize = 10.sp, color = Color.Black, modifier = Modifier.background(Color(0xCCFFFFFF)))
+                Text("OpenFreeMap © OpenMapTiles · Data © OpenStreetMap", fontSize = 10.sp, color = Color.Black, modifier = Modifier.background(Color(0xCCFFFFFF)))
             }
         }
     }
