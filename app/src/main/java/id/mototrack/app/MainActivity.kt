@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -45,7 +46,6 @@ private val MutedDark = Color(0xFF9AAAC0)
 
 class MainActivity : ComponentActivity() {
     private var pendingAction: String? = null
-    private var notificationAccessState by mutableStateOf(false)
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val ok = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true || grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         val action = pendingAction; pendingAction = null
@@ -53,22 +53,16 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        notificationAccessState = isNotificationAccessEnabled()
         setContent {
             MotoTrackScreen(
                 onStart = { ensurePermissions(TrackingService.ACTION_START) },
-                onStartOrder = { ensurePermissions(TrackingService.ACTION_START_ORDER) },
-                onArmOrder = { ensurePermissions(TrackingService.ACTION_ARM_ORDER) },
                 onDisarmOrder = { send(TrackingService.ACTION_DISARM_ORDER) },
                 onPauseTrip = { send(TrackingService.ACTION_PAUSE) },
                 onResumeTrip = { send(TrackingService.ACTION_RESUME) },
-                onFinish = { send(TrackingService.ACTION_FINISH) },
-                onNotificationSettings = { startActivity(GojekNotificationListener.settingsIntent(this)) },
-                notificationEnabled = notificationAccessState
+                onFinish = { send(TrackingService.ACTION_FINISH) }
             )
         }
     }
-    override fun onResume() { super.onResume(); notificationAccessState = isNotificationAccessEnabled() }
     private fun ensurePermissions(action: String) {
         val req = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION)
         if (Build.VERSION.SDK_INT >= 33) req += Manifest.permission.POST_NOTIFICATIONS
@@ -77,16 +71,11 @@ class MainActivity : ComponentActivity() {
     }
     private fun startTracking(action:String) = ContextCompat.startForegroundService(this,Intent(this,TrackingService::class.java).setAction(action))
     private fun send(action:String) { startService(Intent(this,TrackingService::class.java).setAction(action)) }
-    private fun isNotificationAccessEnabled():Boolean {
-        val enabled=android.provider.Settings.Secure.getString(contentResolver,"enabled_notification_listeners") ?: return false
-        return enabled.contains(packageName)
-    }
 }
 
 @Composable
 private fun MotoTrackScreen(
-    onStart:()->Unit,onStartOrder:()->Unit,onArmOrder:()->Unit,onDisarmOrder:()->Unit,onPauseTrip:()->Unit,onResumeTrip:()->Unit,onFinish:()->Unit,
-    onNotificationSettings:()->Unit,notificationEnabled:Boolean
+    onStart:()->Unit,onDisarmOrder:()->Unit,onPauseTrip:()->Unit,onResumeTrip:()->Unit,onFinish:()->Unit
 ) {
     val context=androidx.compose.ui.platform.LocalContext.current
     val todayInputKey = TripStore.todayKey()
@@ -96,20 +85,27 @@ private fun MotoTrackScreen(
     }
     var snapshot by remember { mutableStateOf(TripStore.read(context)) }
     var history by remember { mutableStateOf(TripStore.history(context)) }
-    var themeMode by remember { mutableStateOf(TripStore.themeMode(context)) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var incomeText by remember { mutableStateOf(TripStore.prefs(context).getString("daily_income","") ?: "") }
     var fuelText by remember { mutableStateOf(TripStore.prefs(context).getString("daily_fuel_liters","") ?: "") }
     var fuelPriceText by remember { mutableStateOf(TripStore.prefs(context).getString("fuel_price","10000") ?: "10000") }
-    var acceptKeywords by remember { mutableStateOf(TripStore.prefs(context).getString("order_accept_keywords","order diterima,pesanan diterima,perjalanan dimulai") ?: "") }
-    var finishKeywords by remember { mutableStateOf(TripStore.prefs(context).getString("order_finish_keywords","order selesai,pesanan selesai,perjalanan selesai") ?: "") }
-    var orderArmed by remember { mutableStateOf(TripStore.prefs(context).getBoolean("order_armed",false)) }
     var showReplay by remember { mutableStateOf<TripRecord?>(null) }
     var showFuelPurchase by remember { mutableStateOf(false) }
     var purchaseLiters by remember { mutableStateOf("") }
     var purchaseAmount by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { while(true) { snapshot=TripStore.read(context); history=TripStore.history(context); now=System.currentTimeMillis(); delay(1000) } }
-    val isDark=when(themeMode){"LIGHT"->false;"DARK"->true;else->java.time.LocalTime.now().let{it.hour>=18||it.hour<6}}
+    val isDark=java.time.LocalTime.now().let{it.hour>=18||it.hour<6}
+    val view=androidx.compose.ui.platform.LocalView.current
+    SideEffect {
+        (context as? android.app.Activity)?.window?.let { androidx.core.view.WindowCompat.getInsetsController(it,view).isAppearanceLightStatusBars=!isDark }
+    }
+    LaunchedEffect(Unit) {
+        val prefs=TripStore.prefs(context)
+        if (prefs.getBoolean("order_armed",false)) {
+            prefs.edit().putBoolean("order_armed",false).apply()
+            if (TripStore.read(context).status=="IDLE") onDisarmOrder()
+        }
+    }
     val scheme=if(isDark) darkColorScheme(primary=Blue,background=Color(0xFF090F1B),surface=Color(0xFF121D2D)) else lightColorScheme(primary=Blue,background=Color(0xFFF4F7FB),surface=Color.White)
     val muted=if(isDark) MutedDark else MutedLight
     val todayKey=TripStore.dateKey(now)
@@ -130,38 +126,26 @@ private fun MotoTrackScreen(
     val monthTrips=history.filter{it.endMs>=monthStart && it.endMs<=now}
     MaterialTheme(colorScheme=scheme) {
         Surface(Modifier.fillMaxSize(),color=scheme.background) {
-            LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp),contentPadding=PaddingValues(top=22.dp,bottom=36.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            LazyColumn(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal=16.dp),contentPadding=PaddingValues(top=12.dp,bottom=36.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 item {
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) { Text("MOTOTRACK",fontWeight=FontWeight.Black,letterSpacing=2.sp,fontSize=21.sp); Text("FUEL · GPS · JOURNEY REPLAY",color=muted,fontSize=11.sp) }
                         Text(if(snapshot.gpsFix) "● GPS FIX" else "● GPS",color=if(snapshot.gpsFix) Green else muted,fontSize=11.sp)
                     }
                 }
-                item { Card(shape=RoundedCornerShape(18.dp)) { Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Text("SMART THEME",fontSize=11.sp,fontWeight=FontWeight.Bold,color=muted)
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) { listOf("AUTO","LIGHT","DARK").forEachIndexed{i,m->SegmentedButton(selected=themeMode==m,onClick={themeMode=m;TripStore.setThemeMode(context,m)},shape=SegmentedButtonDefaults.itemShape(i,3)){Text(when(m){"AUTO"->"Otomatis";"LIGHT"->"Terang";else->"Malam"})}} }
-                    Text(if(themeMode=="AUTO") "Otomatis: terang 06.00–17.59 · malam 18.00–05.59" else "Mode manual aktif",fontSize=11.sp,color=muted)
-                } } }
                 item { Card(shape=RoundedCornerShape(22.dp)) { Column(Modifier.fillMaxWidth().padding(18.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                    Text("KECEPATAN SEKARANG",fontSize=11.sp,color=muted,letterSpacing=1.sp)
-                    Row(verticalAlignment=Alignment.Bottom){Text(snapshot.speedKmh.toInt().toString(),fontSize=64.sp,fontWeight=FontWeight.Bold);Text(" km/j",color=muted,modifier=Modifier.padding(bottom=12.dp))}
+                    Speedometer(snapshot.speedKmh.toFloat(), snapshot.odometerKm.toDouble())
                     HorizontalDivider(); Spacer(Modifier.height(10.dp))
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){Metric("TRIP AKTIF",String.format(Locale.US,"%.2f km",snapshot.tripKm));Metric("ODOMETER",String.format(Locale.US,"%.2f km",snapshot.odometerKm))}
                     Spacer(Modifier.height(10.dp));Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){Metric("RATA-RATA",String.format(Locale.US,"%.1f km/j",snapshot.averageKmh));Metric("MAKSIMUM",String.format(Locale.US,"%.1f km/j",snapshot.maxKmh))}
                 } } }
                 item { Card(shape=RoundedCornerShape(18.dp)) { Column(Modifier.fillMaxWidth().padding(15.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
-                    Text("GPS & ORDER TRACKING",fontWeight=FontWeight.Bold)
+                    Text("GPS TRACKING",fontWeight=FontWeight.Bold)
                     Text(when(snapshot.status){"RUNNING"->if(TripStore.prefs(context).getBoolean("order_mode",false)) "Sedang merekam order" else "Trip GPS sedang direkam";"PAUSED"->"Perekaman dijeda";else->"Tidak ada perjalanan aktif"},color=muted)
                     Text("Durasi ${formatDuration(snapshot.durationSec)} · Akurasi ${if(snapshot.accuracyM>0) "${snapshot.accuracyM.toInt()} m" else "--"}",fontSize=12.sp,color=muted)
                     if(snapshot.status=="RUNNING") Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick=onPauseTrip,modifier=Modifier.weight(1f)){Text("PAUSE")};Button(onClick=onFinish,modifier=Modifier.weight(1f)){Text("SELESAI")}}
                     else if(snapshot.status=="PAUSED") Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick=onResumeTrip,modifier=Modifier.weight(1f)){Text("LANJUTKAN")};Button(onClick=onFinish,modifier=Modifier.weight(1f)){Text("SELESAI")}}
-                    else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick=onStart,modifier=Modifier.weight(1f)){Text("MULAI TRIP")};Button(onClick=onStartOrder,modifier=Modifier.weight(1f)){Text("MULAI ORDER")}}
-                    HorizontalDivider(); Text("Deteksi order otomatis",fontWeight=FontWeight.SemiBold)
-                    Row(verticalAlignment=Alignment.CenterVertically){Text(if(notificationEnabled) "Akses notifikasi aktif" else "Akses notifikasi belum aktif",color=if(notificationEnabled) Green else Color(0xFFD97706),fontSize=12.sp,modifier=Modifier.weight(1f));TextButton(onClick=onNotificationSettings){Text(if(notificationEnabled) "Pengaturan" else "Aktifkan")}}
-                    Button(onClick={if(orderArmed){onDisarmOrder();orderArmed=false}else{onArmOrder();orderArmed=true;TripStore.prefs(context).edit().putBoolean("order_armed",true).apply()}},modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=if(orderArmed) Color(0xFFB45309) else Blue)){Text(if(orderArmed) "MATIKAN AUTO RECORD ORDER" else "AKTIFKAN AUTO RECORD ORDER")}
-                    OutlinedTextField(acceptKeywords,{acceptKeywords=it;TripStore.prefs(context).edit().putString("order_accept_keywords",it).apply()},label={Text("Kata kunci order diterima (pisahkan koma)")},modifier=Modifier.fillMaxWidth(),minLines=1)
-                    OutlinedTextField(finishKeywords,{finishKeywords=it;TripStore.prefs(context).edit().putString("order_finish_keywords",it).apply()},label={Text("Kata kunci order selesai (pisahkan koma)")},modifier=Modifier.fillMaxWidth(),minLines=1)
-                    Text("Deteksi memakai kata kunci notifikasi. Format notifikasi Gojek dapat berbeda menurut versi/aplikasi; uji dan sesuaikan kata kunci. Tombol MULAI ORDER dan SELESAI tetap tersedia sebagai cadangan.",fontSize=10.sp,color=muted)
+                    else Button(onClick=onStart,modifier=Modifier.fillMaxWidth()){Text("MULAI TRIP")}
                 } } }
                 item { Card(shape=RoundedCornerShape(18.dp)) { Column(Modifier.fillMaxWidth().padding(15.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment=Alignment.CenterVertically){Text("FUEL MANAGEMENT",fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Text("Pertalite",color=muted,fontSize=11.sp)}
@@ -228,3 +212,47 @@ private fun MotoTrackScreen(
 private fun rupiah(v:Double)="Rp"+String.format(Locale("id","ID"),"%,.0f",v)
 private fun formatDuration(s:Long):String{val h=s/3600;val m=(s%3600)/60;val sec=s%60;return if(h>0)"%dj %02dm".format(h,m) else "%02dm %02ds".format(m,sec)}
 private fun shareCsv(context:android.content.Context,records:List<TripRecord>){val csv=buildString{append("date,type,distance_km,duration_seconds,average_kmh,gps_points\n");records.forEach{append("\"${it.dateLabel}\",${it.kind},${it.distanceKm},${it.durationSec},${it.averageKmh},${it.route.size}\n")}};val i=Intent(Intent.ACTION_SEND).setType("text/csv").putExtra(Intent.EXTRA_TEXT,csv).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);context.startActivity(Intent.createChooser(i,"Bagikan CSV riwayat MotoTrack").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
+
+@Composable
+private fun Speedometer(speedKmh: Float, odometerKm: Double) {
+    val needle by androidx.compose.animation.core.animateFloatAsState(speedKmh.coerceIn(0f, 140f), tween(700), label = "speed")
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Box(Modifier.fillMaxWidth(0.9f).aspectRatio(1f), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val r = size.minDimension / 2f
+            fun at(value: Float, radius: Float): Offset {
+                val angle = Math.toRadians((135f + value / 140f * 270f).toDouble())
+                return Offset(center.x + radius * kotlin.math.cos(angle).toFloat(), center.y + radius * kotlin.math.sin(angle).toFloat())
+            }
+            drawCircle(Color(0xFF94A3B8), r)
+            drawCircle(Color(0xFF0B1220), r * 0.94f)
+            val arcSize = androidx.compose.ui.geometry.Size(r * 1.74f, r * 1.74f)
+            val corner = Offset(center.x - r * 0.87f, center.y - r * 0.87f)
+            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(r * 0.04f)
+            drawArc(Color(0xFF38BDF8), 135f, 270f * 100f / 140f, false, corner, arcSize, style = stroke)
+            drawArc(Color(0xFFEF4444), 135f + 270f * 100f / 140f, 270f * 40f / 140f, false, corner, arcSize, style = stroke)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                textAlign = android.graphics.Paint.Align.CENTER
+                textSize = r * 0.11f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }
+            for (v in 0..140 step 5) {
+                val major = v % 20 == 0
+                drawLine(Color.White, at(v.toFloat(), r * 0.83f), at(v.toFloat(), r * (if (major) 0.72f else 0.78f)), r * (if (major) 0.025f else 0.01f))
+                if (major) {
+                    val p = at(v.toFloat(), r * 0.6f)
+                    drawContext.canvas.nativeCanvas.drawText(v.toString(), p.x, p.y + paint.textSize * 0.35f, paint)
+                }
+            }
+            drawLine(Color(0xFFF97316), center, at(needle, r * 0.76f), r * 0.035f, StrokeCap.Round)
+            drawCircle(Color(0xFFCBD5E1), r * 0.085f)
+            drawCircle(Color(0xFF0F172A), r * 0.045f)
+        }
+        Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(speedKmh.toInt().toString(), color = Color.White, fontSize = with(density) { 40.dp.toSp() }, fontWeight = FontWeight.Bold)
+            Text("km/j", color = Color(0xFF94A3B8), fontSize = with(density) { 11.dp.toSp() })
+            Text(String.format(Locale.US, "ODO %08.1f", odometerKm), color = Color(0xFF4ADE80), fontSize = with(density) { 11.dp.toSp() })
+        }
+    }
+}
