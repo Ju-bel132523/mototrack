@@ -142,7 +142,7 @@ fun MapReplayDialog(trip: TripRecord, onDismiss: () -> Unit) {
                 Text(String.format(Locale.US, "%.2f km", trip.distanceKm * progress), color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
             }
 
-            Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = 110.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (!playing) Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 6.dp) {
                     Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
