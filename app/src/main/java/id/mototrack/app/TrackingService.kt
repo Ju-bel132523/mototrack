@@ -110,7 +110,7 @@ class TrackingService : Service() {
                 val speed = if (loc.hasSpeed()) loc.speed*3.6 else 0.0
                 maxSpeed = max(maxSpeed, speed.toDouble())
                 if (route.isEmpty() || route.last().let { haversine(it.lat,it.lon,loc.latitude,loc.longitude) } >= 0.008) {
-                    route.add(RoutePoint(loc.latitude, loc.longitude, loc.time)); if (route.size > 2500) route.removeAt(0)
+                                        route.add(RoutePoint(loc.latitude, loc.longitude, loc.time)); if (route.size > 2500) { val thin = route.filterIndexed { i, _ -> i % 2 == 0 || i == route.lastIndex }; route.clear(); route.addAll(thin) }
                     TripStore.saveActiveRoute(this@TrackingService, route)
                 }
                 saveCurrent(loc, true); updateNotification()
