@@ -1,0 +1,26 @@
+MotoTrack 2.0.0 - Release build notes
+
+This project is configured to create a signed release APK using the existing
+MotoTrack stableDebug keystore so the package signing identity remains the same
+as the existing debug APK. This is only a personal sideload/testing bridge.
+
+IMPORTANT SECURITY NOTE:
+The keystore is bundled in this source archive and must NOT be used for public
+Play Store distribution or treated as a secure production signing key. For a
+public release, create a private upload/release key, keep it outside the repo,
+and configure GitHub Actions secrets for signing.
+
+Build:
+  gradle :app:assembleRelease
+
+Expected output:
+  app/build/outputs/apk/release/app-release.apk
+
+GitHub Actions workflow:
+  .github/workflows/build-apk.yml
+
+The APK is not built or runtime-tested in this environment. GitHub Actions must
+complete successfully before the artifact can be considered build-verified.
+Play Protect may still block sideloading because the app requests notification
+access and location permissions. A release signature alone does not guarantee
+Play Protect approval. Do not disable Play Protect to bypass the warning.
