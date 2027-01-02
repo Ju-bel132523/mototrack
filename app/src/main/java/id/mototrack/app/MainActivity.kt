@@ -193,7 +193,7 @@ private fun MotoTrackScreen(
         }
     }
     if(showReplay!=null) ReplayDialog(showReplay!!,{showReplay=null})
-    if(showFuelPurchase) AlertDialog(onDismissRequest={showFuelPurchase=false},title={Text("Catat pembelian BBM")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(purchaseLiters,{purchaseLiters=it},label={Text("Liter dibeli")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal));OutlinedTextField(purchaseAmount,{purchaseAmount=it},label={Text("Total pembayaran (Rp)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))}},confirmButton={TextButton(onClick={val l=purchaseLiters.replace(",",".").toDoubleOrNull()?:0.0;val a=purchaseAmount.replace(",","").toDoubleOrNull()?:0.0;if(l>0&&a>=0){TripStore.prefs(context).edit().putString("fuel_purchases",(TripStore.prefs(context).getString("fuel_purchases","")?:"")+"${System.currentTimeMillis()},$l,$a\n").apply();purchaseLiters="";purchaseAmount="";showFuelPurchase=false}}){Text("SIMPAN")}},dismissButton={TextButton(onClick={showFuelPurchase=false}){Text("BATAL")}})
+        if(showReplay!=null) MapReplayDialog(showReplay!!,{showReplay=null})
 }
 
 @Composable private fun ReplayDialog(trip:TripRecord,onDismiss:()->Unit){
